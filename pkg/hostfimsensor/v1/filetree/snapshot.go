@@ -126,7 +126,7 @@ func (sm *SnapshotManager) buildTreeRecursive(path string, tree *FileTree, depth
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
 		node.SetMetadata(info, stat)
 		if info.IsDir() {
-			node.BirthTime = birthTime(path, node.Inode)
+			node.BirthTime = birthTime(path, node.Inode, node.Device, sm.config.FollowSymlinks)
 		}
 	} else {
 		// Fallback for non-Unix systems

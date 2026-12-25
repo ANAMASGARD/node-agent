@@ -33,23 +33,26 @@ func TestDirectoryWithAReusedInode(t *testing.T) {
 func TestBirthTimeStaysWithTheDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "a")
 	require.NoError(t, os.Mkdir(dir, 0o755))
-	inode := func(path string) uint64 {
+	identity := func(path string) (uint64, uint64) {
 		tree, err := NewSnapshotManager(10, SnapshotConfig{MaxScanDepth: 1}).CreateSnapshot(path)
 		require.NoError(t, err)
-		return tree.GetRoot().Inode
+		return tree.GetRoot().Inode, tree.GetRoot().Device
 	}
-	first := birthTime(dir, inode(dir))
+	inode, device := identity(dir)
+	first := birthTime(dir, inode, device, false)
 	if first.IsZero() {
 		t.Skip("the filesystem of the test directory has no birth time")
 	}
-	assert.True(t, birthTime(dir, inode(dir)+1).IsZero(), "another inode")
+	assert.True(t, birthTime(dir, inode+1, device, false).IsZero(), "another inode")
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "entry"), nil, 0o600))
 	require.NoError(t, os.Chtimes(dir, time.Unix(1, 0), time.Unix(1, 0)))
 	require.NoError(t, os.Rename(dir, dir+".old"))
-	assert.True(t, first.Equal(birthTime(dir+".old", inode(dir+".old"))))
+	inode, device = identity(dir + ".old")
+	assert.True(t, first.Equal(birthTime(dir+".old", inode, device, false)))
 
 	require.NoError(t, os.RemoveAll(dir+".old"))
 	require.NoError(t, os.Mkdir(dir, 0o755))
-	assert.False(t, first.Equal(birthTime(dir, inode(dir))))
+	inode, device = identity(dir)
+	assert.False(t, first.Equal(birthTime(dir, inode, device, false)))
 }
