@@ -1,11 +1,10 @@
 package adapters
 
 import (
+	"embed"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/kubescape/node-agent/pkg/ebpf/events"
@@ -22,15 +21,11 @@ var linkAdapterFiles = map[string]string{
 	"symlink.go":  "SymlinkAdapter",
 }
 
-// packageDir is the directory of this package's sources. It comes from the
-// test's own path rather than the working directory, so a compiled test
-// binary run from elsewhere still finds them.
-func packageDir(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	return filepath.Dir(file)
-}
+// Embed the adapters in the test binary so source lookup also works with
+// -trimpath and when the binary runs outside the package directory.
+//
+//go:embed hardlink.go symlink.go
+var linkSources embed.FS
 
 // TestLinkAdaptersDelegateToSharedHelper checks, on the syntax tree, that the
 // SetFailureMetadata method of each link adapter does nothing but pass its own
@@ -38,10 +33,11 @@ func packageDir(t *testing.T) string {
 // it passing; a copy of the helper's body, in the method or behind another
 // helper, fails it however it is spelled.
 func TestLinkAdaptersDelegateToSharedHelper(t *testing.T) {
-	dir := packageDir(t)
 	for file, adapter := range linkAdapterFiles {
 		t.Run(adapter, func(t *testing.T) {
-			parsed, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, file), nil, 0)
+			src, err := linkSources.ReadFile(file)
+			require.NoError(t, err)
+			parsed, err := parser.ParseFile(token.NewFileSet(), file, src, 0)
 			require.NoError(t, err)
 
 			method := findMethod(parsed, adapter, "SetFailureMetadata")
@@ -131,9 +127,15 @@ func TestLinkAdaptersMatchSharedHelper(t *testing.T) {
 			adapter.SetFailureMetadata(got, &events.EnrichedEvent{Event: ev}, nil)
 			assert.Equal(t, want, got)
 
-			untouched := &types.GenericRuleFailure{}
+			seed := func() *types.GenericRuleFailure {
+				failure := &types.GenericRuleFailure{RuleID: "existing", Extra: "original"}
+				failure.BaseRuntimeAlert.InfectedPID = 42
+				failure.BaseRuntimeAlert.Arguments = map[string]any{"path": "/original"}
+				return failure
+			}
+			untouched := seed()
 			adapter.SetFailureMetadata(untouched, &events.EnrichedEvent{Event: &events.ProcfsEvent{}}, nil)
-			assert.Equal(t, &types.GenericRuleFailure{}, untouched)
+			assert.Equal(t, seed(), untouched)
 		})
 	}
 }
